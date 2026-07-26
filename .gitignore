@@ -1,0 +1,68 @@
+# -----------------------
+# Python
+# -----------------------
+backend/venv/
+.venv/
+venv/
+env/
+
+__pycache__/
+*.py[cod]
+*.log
+
+# -----------------------
+# Backend data (generated)
+# -----------------------
+backend/data/
+backend/storage/
+
+# -----------------------
+# Frontend
+# -----------------------
+frontend/node_modules/
+frontend/dist/
+
+# -----------------------
+# Environment variables
+# -----------------------
+.env
+.env.*
+backend/.env
+frontend/.env
+
+# -----------------------
+# AI Models
+# -----------------------
+models/
+*.pt
+*.pth
+*.onnx
+*.gguf
+*.engine
+
+# -----------------------
+# Uploaded files
+# -----------------------
+uploads/
+data/
+storage/
+chroma/
+vector_db/
+db/
+
+# -----------------------
+# Docker
+# -----------------------
+*.tar
+
+# -----------------------
+# IDE
+# -----------------------
+.vscode/
+.idea/
+
+# -----------------------
+# OS
+# -----------------------
+.DS_Store
+Thumbs.db

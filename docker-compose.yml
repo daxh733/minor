@@ -1,0 +1,52 @@
+# One-command offline deployment: Ollama (LLM) + backend + frontend.
+#   docker compose up -d --build
+# Then open http://localhost:8080  (or http://<this-machine-IP>:8080 on LAN)
+#
+# First run: pull the model once inside the ollama container:
+#   docker compose exec ollama ollama pull qwen2.5:7b-instruct
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama       # models persist -> offline after 1st pull
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+    # ---- GPU (optional, needs NVIDIA Container Toolkit) ----
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+      - LLM_MODEL=qwen2.5:7b-instruct
+    volumes:
+      - backend_storage:/app/storage      # vector index persists
+      - backend_data:/app/data            # uploaded files persist
+      - hf_cache:/root/.cache/huggingface # embedding/OCR/whisper models persist
+    depends_on:
+      - ollama
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  ollama_models:
+  backend_storage:
+  backend_data:
+  hf_cache:
