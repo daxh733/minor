@@ -1,112 +1,248 @@
-# Multimodal Offline RAG System
+# Multimodal Offline RAG
 
-An **offline** Retrieval-Augmented Generation system that ingests, indexes, and
-queries **documents, images, and audio** in one shared semantic space — with a
-chat UI, cross-modal search, and clickable citations back to the source.
+A production-style multimodal Retrieval-Augmented Generation project for searching and chatting over documents, images, and audio. The application combines a React frontend with a FastAPI backend, a persistent ChromaDB vector store, and local open-source models for retrieval and answer generation.
 
-Built for SIH Problem Statement **25231**. Everything runs locally: no cloud,
-no API keys.
+This project is designed for offline or semi-offline local use, with support for Ollama-based local LLMs and cloud fallback providers. It is optimized for research, internal knowledge bases, and private document Q&A workflows.
 
-## Stack
+## Overview
 
-- **LLM (offline):** Ollama + Qwen3-8B
-- **Text embeddings:** BGE-small (sentence-transformers)
-- **Cross-modal embeddings:** CLIP ViT-B/32 (images ↔ text)
-- **Image:** Tesseract OCR + BLIP captioning
-- **Audio:** faster-whisper (speech-to-text with timecodes)
-- **Documents:** PyMuPDF (PDF) + python-docx
-- **Vector DB:** ChromaDB (embedded, no server)
-- **Backend:** FastAPI
-- **Frontend:** React + TypeScript + Tailwind (Vite)
+The system allows a user to:
+
+- Upload PDFs, DOCX files, images, and audio clips
+- Parse and index content into a shared semantic space
+- Search by text, image, and audio context
+- Retrieve relevant citations with page, image, or timestamp metadata
+- Ask grounded questions using a local LLM
+- Review answers with clickable source references
+
+## Architecture
+
+```text
+React Frontend
+      ↓
+FastAPI Backend
+      ↓
+Session + Auth + File Management
+      ↓
+Document / Image / Audio Ingestion
+      ↓
+SentenceTransformers + CLIP Embeddings
+      ↓
+ChromaDB Vector Store
+      ↓
+Hybrid Retrieval (dense + BM25 + CLIP)
+      ↓
+Cross-encoder Reranking
+      ↓
+Local LLM (Ollama / Qwen)
+      ↓
+Grounded Answer with Citations
+```
+
+## Key features
+
+- Chat sessions with isolated per-user and per-session libraries
+- Scoped search by file and modality
+- PDF and DOCX indexing
+- OCR for images and scanned documents
+- BLIP-based image captioning
+- Audio transcription and timestamp-aware retrieval
+- Text-to-image and image-to-document retrieval
+- Numbered source citations for answer transparency
+- Multilingual support via text and OCR configuration
+- Local-first architecture with optional cloud providers
+
+## Tech stack
+
+- Frontend: React + TypeScript + Vite + Tailwind
+- Backend: FastAPI + Python
+- Embeddings: SentenceTransformers
+- Cross-modal embeddings: CLIP
+- Vector database: ChromaDB
+- OCR: PaddleOCR + Tesseract fallback
+- Audio: faster-whisper
+- Document parsing: PyMuPDF + python-docx
+- LLM: Ollama + Qwen family
+- Optional cloud providers: Gemini, OpenAI, Anthropic, Groq
+
+## Repository structure
+
+```text
+Minor Project/
+├── README.md
+├── SETUP_GUIDE.md
+├── DEPLOYMENT.md
+├── WHATS_NEW.md
+├── docker-compose.yml
+├── backend/
+│   ├── config.py
+│   ├── main.py
+│   ├── requirements.txt
+│   ├── ingestion/
+│   ├── retrieval/
+│   ├── generation/
+│   ├── data/
+│   └── storage/
+├── frontend/
+│   ├── src/
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── index.html
+├── scripts/
+├── docker/
+├── Installer/
+├── assets/
+└── k8s/
+```
+
+## Prerequisites
+
+Before starting, ensure you have:
+
+- Python 3.10+
+- Node.js 18+
+- npm
+- Git
+- Ollama installed locally
+- Tesseract OCR installed (recommended for OCR fallback)
+- CUDA-capable GPU optional but recommended for faster inference
 
 ## Quick start
 
-Full step-by-step (with every install) is in **[SETUP_GUIDE.md](SETUP_GUIDE.md)**.
-Short version:
+### 1. Install the local LLM model
 
-```powershell
-# 1. Local LLM
+```bash
 ollama pull qwen3:8b
+```
 
-# 2. Backend
+### 2. Backend setup
+
+```bash
 cd backend
-python -m venv venv; .\venv\Scripts\Activate.ps1
+python -m venv venv
+# Windows
+venv\Scripts\activate
+# Linux/macOS
+source venv/bin/activate
+
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
 
-# 3. Frontend (new terminal)
+Then open:
+
+- API docs: http://localhost:8000/docs
+
+### 3. Frontend setup
+
+```bash
 cd frontend
 npm install
-npm run dev        # open http://localhost:5173
+npm run dev
 ```
 
-Also requires **Tesseract OCR** installed (see the guide).
+Open the app at:
 
-## Folder layout
+- http://localhost:5173
 
-```
-Minor Project/
-├── README.md                 ← you are here
-├── SETUP_GUIDE.md            ← full install + usage + troubleshooting
-│
-├── backend/
-│   ├── config.py             ← ALL settings (models, paths, chunking, LLM)
-│   ├── main.py               ← FastAPI app + all routes
-│   ├── requirements.txt
-│   ├── ingestion/
-│   │   ├── pdf_docx_parser.py    ← PDF/DOCX → text chunks (+ page numbers)
-│   │   ├── image_pipeline.py     ← OCR + BLIP caption + CLIP embed
-│   │   ├── audio_pipeline.py     ← faster-whisper → transcript + timecodes
-│   │   ├── chunker.py            ← overlapping word-window chunking
-│   │   └── ingest.py             ← orchestrator + CLI (test without UI)
-│   ├── retrieval/
-│   │   ├── embeddings.py         ← BGE text + CLIP encoders (lazy singletons)
-│   │   ├── vector_store.py       ← ChromaDB wrapper (2 collections)
-│   │   └── search.py             ← multimodal fusion + image/audio query
-│   ├── generation/
-│   │   ├── llm_client.py         ← talks to Ollama
-│   │   ├── prompt_templates.py   ← citation-enforcing prompts
-│   │   └── answer.py             ← RAG chain → answer + citations
-│   ├── data/                 ← (auto) original uploaded files
-│   └── storage/chroma/       ← (auto) vector index persistence
-│
-└── frontend/
-    ├── vite.config.ts        ← proxies /api → localhost:8000
-    └── src/
-        ├── api.ts            ← typed backend client
-        ├── types.ts          ← shared types (mirror the API)
-        ├── App.tsx           ← state + orchestration
-        └── components/       ← Header, ChatPanel, Composer, SourcesPanel,
-                                 LibraryPanel, LlmBanner, Toast, AnswerText
-```
+## Environment configuration
 
-## Features
+The backend is configured in [backend/config.py](backend/config.py). Important settings include:
 
-- **Chat sessions** (ChatGPT-style): New chat + saved history; each chat has its
-  **own isolated library** and remembers its files + conversation context.
-- **Scoped search**: restrict a query to specific files and/or a modality
-  (All / Documents / Images / Audio) — "search only this image" really means it.
-- Natural-language chat over your files, with grounded answers
-- **Text → image** search (e.g. "email screenshot")
-- **Image → everything** (upload a screenshot, find related docs/audio)
-- **Audio → everything** (attach a clip, transcribe, retrieve)
-- **Voice queries** (speak your question via the mic)
-- **Multilingual**: Whisper transcribes 90+ languages; multilingual text
-  embeddings; optional Hindi/other OCR (`OCR_LANG=eng+hin`)
-- Numbered **citations** you can expand to open the exact page, transcript
-  segment (with timecode), or image (with metadata) — now de-duplicated
-- **Light / dark theme** toggle, **mobile-responsive** UI
-- **Deployable**: Docker one-command or native scripts; share on your LAN
-- Fully offline; faster via model warmup + LLM keep-alive; graceful LLM fallback
+- `OLLAMA_HOST`
+- `LLM_MODEL`
+- `TEXT_EMBED_MODEL`
+- `OCR_ENGINE`
+- `DEFAULT_PROVIDER`
+- `DATA_DIR` / `STORE_DIR`
 
-See **[WHATS_NEW.md](WHATS_NEW.md)** for how each of these maps to the code, and
-**[DEPLOYMENT.md](DEPLOYMENT.md)** for sharing/deploying.
+A sample environment file is available in [backend/.env.example](backend/.env.example) if present in the project structure, or you can create your own from the config values.
 
-## Testing the backend alone
+## API and app behavior
 
-```powershell
+The backend exposes the main routes for:
+
+- auth
+- session management
+- ingestion
+- file listing
+- query execution
+- image/audio query support
+- source/media retrieval
+- provider configuration
+
+The frontend uses relative `/api` endpoints, routed through Vite during local development.
+
+## Local usage examples
+
+### Ingest a local folder
+
+```bash
 cd backend
-python -m ingestion.ingest "C:\path\to\file_or_folder"
-# then explore http://localhost:8000/docs
+python -m ingestion.ingest "C:/path/to/folder"
 ```
+
+### Check health
+
+```bash
+curl http://localhost:8000/api/health
+```
+
+## Deployment options
+
+This project supports:
+
+- local development
+- Docker Compose deployment
+- LAN sharing
+- Windows installer packaging
+- Colab-style remote GPU setups
+
+See the following guides in the repo:
+
+- [SETUP_GUIDE.md](SETUP_GUIDE.md)
+- [DEPLOYMENT.md](DEPLOYMENT.md)
+- [LINUX_SETUP_GUIDE.md](LINUX_SETUP_GUIDE.md)
+- [BUILD_EXE_GUIDE.md](BUILD_EXE_GUIDE.md)
+
+## Project notes
+
+- The app is designed for local-first operation and private knowledge usage.
+- RAG retrieval is scoped by session and user.
+- Retrieval is hybrid, combining text, BM25, and image/visual retrieval paths.
+- The project intentionally supports both offline and cloud-backed generation flows.
+
+## Known limitations
+
+- Some OCR and model setups are hardware-dependent.
+- Local LLM inference is slower than hosted APIs but keeps the system private.
+- Colab and Docker deployments may require environment adjustments due to localhost assumptions.
+- Very large document batches can consume significant RAM and VRAM.
+
+## Contributing
+
+Contributions are welcome. For meaningful changes, please:
+
+1. Open an issue or describe the feature request.
+2. Create a feature branch.
+3. Keep the backend and frontend changes aligned.
+4. Validate the app locally before submitting a PR.
+
+## License
+
+This project is currently distributed as a local research and application codebase. Add a license file if you want to publish it publicly with clear legal terms.
+
+## Support and documentation
+
+See these files for deeper usage:
+
+- [SETUP_GUIDE.md](SETUP_GUIDE.md)
+- [DEPLOYMENT.md](DEPLOYMENT.md)
+- [WHATS_NEW.md](WHATS_NEW.md)
+- [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md)
+- [documentation.md](documentation.md)
+
+---
+
+Made for private multimodal RAG workflows, document intelligence, and offline AI search over your local knowledge base.
