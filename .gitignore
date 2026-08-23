@@ -78,6 +78,7 @@ db/
 # -----------------------
 .env
 .env.*
+!.env.example
 backend/.env
 frontend/.env
 *.secret
