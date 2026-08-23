@@ -83,6 +83,11 @@ function CitationCard({ citation, flash, onError }: { citation: Citation; flash:
   const locationLabel = citation.timestamp != null ? `@ ${citation.timestamp}`
     : citation.page != null ? `p. ${citation.page}` : citation.source_type
 
+  const conf = citation.confidence ?? 0
+  const confColor = conf >= 70 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+    : conf >= 40 ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+    : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
+
   return (
     <div ref={cardRef} className="rounded-xl border border-slate-200 bg-white transition dark:border-slate-700 dark:bg-slate-800">
       <button onClick={toggle} className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left">
@@ -91,11 +96,11 @@ function CitationCard({ citation, flash, onError }: { citation: Citation; flash:
           <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">
             <ModalityIcon modality={citation.modality} className="h-4 w-4 shrink-0 text-slate-400" />
             <span className="truncate" title={citation.file}>{citation.file}</span>
+            <span className={`ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${confColor}`}>{conf}%</span>
           </div>
           <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
             <span className="capitalize">{citation.source_type}</span><span>·</span>
-            <span className="font-medium text-accent-600 dark:text-accent-300">{locationLabel}</span><span>·</span>
-            <span>score {citation.score.toFixed(3)}</span>
+            <span className="font-medium text-accent-600 dark:text-accent-300">{locationLabel}</span>
           </div>
           <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">{citation.snippet}</p>
         </div>
@@ -134,44 +139,38 @@ function LocationBadge({ detail }: { detail: SourceDetail }) {
   )
 }
 
+function HighlightedText({ text, label }: { text: string; label?: string }) {
+  return (
+    <div className="scroll-thin max-h-64 overflow-y-auto rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+      {label && <span className="font-semibold text-slate-500">{label} </span>}
+      <span className="whitespace-pre-wrap">{text}</span>
+    </div>
+  )
+}
+
 function SourceDetailView({ detail, audioRef }: { detail: SourceDetail; audioRef: RefObject<HTMLAudioElement> }) {
   const [mediaUrl, setMediaUrl] = useState("");
 
-useEffect(() => {
-  let active = true;
-  let objectUrl = "";
-
-  async function loadMedia() {
-    try {
-      objectUrl = await getMediaUrl(detail.media_url);
-
-      if (active) {
-        setMediaUrl(objectUrl);
-      }
-    } catch (err) {
-      console.error(err);
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    async function loadMedia() {
+      try {
+        objectUrl = await getMediaUrl(detail.media_url);
+        if (active) setMediaUrl(objectUrl);
+      } catch (err) { console.error(err); }
     }
-  }
+    loadMedia();
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [detail.media_url]);
 
-  loadMedia();
-
-  return () => {
-    active = false;
-
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
-    }
-  };
-}, [detail.media_url]);
   if (detail.modality === 'image') {
     return (
       <div className="space-y-2">
         <LocationBadge detail={detail} />
         <img src={mediaUrl} alt={detail.file} className="max-h-64 w-full rounded-lg border border-slate-200 object-contain dark:border-slate-700" />
         {detail.full_text && (
-          <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:bg-slate-900 dark:text-slate-300">
-            <span className="font-semibold text-slate-500">Text read from image:</span> {detail.full_text}
-          </div>
+          <HighlightedText text={detail.full_text} label="Text read from image:" />
         )}
         <MediaLink url={mediaUrl} label="Open image" />
       </div>
@@ -181,7 +180,7 @@ useEffect(() => {
     return (
       <div className="space-y-2">
         <LocationBadge detail={detail} />
-        <audio ref={audioRef}controls src={mediaUrl} className="w-full">Your browser does not support audio.</audio>
+        <audio ref={audioRef} controls src={mediaUrl} className="w-full">Your browser does not support audio.</audio>
         {detail.start != null && (
           <button
             onClick={() => { const el = audioRef.current; if (!el) return; el.currentTime = detail.start as number; void el.play() }}
@@ -189,11 +188,7 @@ useEffect(() => {
             <Play className="h-3.5 w-3.5" /> Play from {detail.timestamp ?? `${detail.start}s`}
           </button>
         )}
-        {detail.full_text && (
-          <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:bg-slate-900 dark:text-slate-300">
-            <span className="font-semibold text-slate-500">Transcript:</span> {detail.full_text}
-          </div>
-        )}
+        {detail.full_text && <HighlightedText text={detail.full_text} label="Transcript:" />}
         <MediaLink url={mediaUrl} label="Open audio file" />
       </div>
     )
@@ -201,9 +196,7 @@ useEffect(() => {
   return (
     <div className="space-y-2">
       <LocationBadge detail={detail} />
-      <div className="scroll-thin max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:bg-slate-900 dark:text-slate-300">
-        {detail.full_text || '(No extracted text available.)'}
-      </div>
+      <HighlightedText text={detail.full_text || '(No extracted text available.)'} />
       <MediaLink url={mediaUrl} label="Open / download original" />
     </div>
   )

@@ -30,12 +30,17 @@ from pydantic import BaseModel
 
 import auth
 import config
+import keystore
 import sessions as session_store
 from generation import answer as answer_mod
 from generation import llm_client
+from generation import multihop as multihop_mod
+from generation import query_enhance
+from generation.providers import registry
 from ingestion import ingest as ingest_mod
+from ingestion import jobs as ingest_jobs
 from ingestion.audio_pipeline import transcribe as transcribe_audio
-from retrieval import search, vector_store
+from retrieval import late_interaction, search, vector_store
 
 app = FastAPI(title="Multimodal Offline RAG", version="3.0.0")
 
@@ -90,6 +95,22 @@ class QueryRequest(BaseModel):
     top_k: int = config.DEFAULT_TOP_K
     modality: str = "all"
     files: Optional[List[str]] = None
+    provider: Optional[str] = None
+    # Phase 3 (all optional; None = fall back to server-side config flags).
+    rewrite: Optional[bool] = None
+    hyde: Optional[bool] = None
+    colbert: Optional[bool] = None
+    multihop: Optional[bool] = None
+
+
+class ProviderKeyRequest(BaseModel):
+    provider: str
+    api_key: str
+
+
+class ProviderValidateRequest(BaseModel):
+    provider: str
+    api_key: str
 
 
 class CreateSessionRequest(BaseModel):
@@ -130,6 +151,13 @@ def _cache_key(route: str, user_id: str, payload: dict) -> str:
     digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()
     return f"{route}:{user_id}:{digest}"
 
+
+def _flag(req_value: Optional[bool], config_value: bool) -> bool:
+    """Resolve a per-request Phase 3 flag: explicit request value wins,
+    otherwise fall back to the server-side config default."""
+    return config_value if req_value is None else bool(req_value)
+
+
 def _invalidate_user_cache(user_id: str) -> None:
     cache_store.delete_prefix(f"query:{user_id}:")
     cache_store.delete_prefix(f"extract:{user_id}:")
@@ -143,7 +171,67 @@ def health():
         "status": "ok", "device": config.DEVICE, "llm_model": config.LLM_MODEL,
         "llm_available": llm_client.is_available(), "ocr_engine": config.OCR_ENGINE,
         "index": vector_store.stats(),
+        "default_provider": config.DEFAULT_PROVIDER,
     }
+
+
+# ------------------------------------------------------------------ providers
+_PROVIDER_META = {
+    "ollama": {"label": "Local Qwen (Ollama)", "local": True, "model": config.LLM_MODEL},
+    "gemini": {"label": "Google Gemini", "local": False, "model": config.GEMINI_MODEL},
+    "openai": {"label": "OpenAI", "local": False, "model": config.OPENAI_MODEL},
+    "claude": {"label": "Anthropic Claude", "local": False, "model": config.CLAUDE_MODEL},
+    "groq": {"label": "Groq", "local": False, "model": config.GROQ_MODEL},
+}
+
+
+@app.get("/api/providers")
+def list_providers(user: dict = Depends(get_user)):
+    out = []
+    for name in registry.names():
+        meta = _PROVIDER_META.get(name, {"label": name, "local": False, "model": ""})
+        prov = registry.get(name)
+        out.append({
+            "name": name,
+            "label": meta["label"],
+            "local": meta["local"],
+            "model": meta["model"],
+            "has_key": True if meta["local"] else keystore.has_key(user["id"], name),
+            "available": prov.is_available() if meta["local"] else keystore.has_key(user["id"], name),
+            "supports_images": prov.supports_images(),
+            "supports_streaming": prov.supports_streaming(),
+        })
+    return {"providers": out, "default": config.DEFAULT_PROVIDER}
+
+
+@app.post("/api/providers/key")
+def set_provider_key(req: ProviderKeyRequest, user: dict = Depends(get_user)):
+    if req.provider not in registry.names():
+        raise HTTPException(400, f"Unknown provider: {req.provider}")
+    if _PROVIDER_META.get(req.provider, {}).get("local"):
+        raise HTTPException(400, "The local provider does not need an API key.")
+    if not req.api_key.strip():
+        raise HTTPException(400, "API key is empty.")
+    keystore.set_key(user["id"], req.provider, req.api_key.strip())
+    _invalidate_user_cache(user["id"])
+    return {"status": "ok", "provider": req.provider, "has_key": True}
+
+
+@app.delete("/api/providers/key/{provider}")
+def delete_provider_key(provider: str, user: dict = Depends(get_user)):
+    if provider not in registry.names():
+        raise HTTPException(400, f"Unknown provider: {provider}")
+    keystore.delete_key(user["id"], provider)
+    _invalidate_user_cache(user["id"])
+    return {"status": "ok", "provider": provider, "has_key": False}
+
+
+@app.post("/api/providers/validate")
+def validate_provider_key(req: ProviderValidateRequest, user: dict = Depends(get_user)):
+    if req.provider not in registry.names():
+        raise HTTPException(400, f"Unknown provider: {req.provider}")
+    valid = registry.get(req.provider).validate_api_key(req.api_key.strip())
+    return {"provider": req.provider, "valid": valid}
 
 
 @app.post("/api/auth/register")
@@ -224,6 +312,45 @@ async def ingest(session_id: str = Form(...), files: List[UploadFile] = File(...
     return {"status": "ok", "ingested": results, "files": file_list}
 
 
+# --- Phase 3D: async ingestion (opt-in; the sync /api/ingest above is unchanged)
+def _refresh_after_ingest(session_id: str, user_id: str) -> None:
+    """Runs on the worker thread when an async job finishes: refresh the
+    session's file list and drop stale query caches — same side effects the
+    synchronous endpoint performs inline."""
+    file_list = vector_store.list_files(session_id=session_id, user_id=user_id)
+    session_store.set_files(session_id, file_list)
+    _invalidate_user_cache(user_id)
+
+
+@app.post("/api/ingest/async")
+async def ingest_async(session_id: str = Form(...),
+                       files: List[UploadFile] = File(...),
+                       user: dict = Depends(get_user)):
+    session_store.ensure_exists(session_id, user["id"])
+    _require_owner(session_id, user)
+    # Save uploads synchronously (fast), then hand parsing+embedding to workers.
+    paths: List[str] = []
+    for up in files:
+        path = _save_upload(up, session_id)
+        paths.append(str(path))
+    job_id = ingest_jobs.submit(
+        paths, session_id=session_id, user_id=user["id"],
+        on_complete=_refresh_after_ingest,
+    )
+    return {"status": "accepted", "job_id": job_id,
+            "queued": [Path(p).name for p in paths]}
+
+
+@app.get("/api/ingest/status/{job_id}")
+def ingest_status(job_id: str, user: dict = Depends(get_user)):
+    job = ingest_jobs.status(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found.")
+    if job.get("user_id") != user["id"]:
+        raise HTTPException(404, "Job not found.")
+    return job
+
+
 @app.get("/api/files")
 def files(session_id: str, user: dict = Depends(get_user)):
     _require_owner(session_id, user)
@@ -251,6 +378,12 @@ def query(req: QueryRequest, user: dict = Depends(get_user)):
     session_store.ensure_exists(req.session_id, user["id"])
     _require_owner(req.session_id, user)
 
+    # Resolve Phase 3 feature flags (request overrides server config default).
+    use_rewrite = _flag(req.rewrite, config.QUERY_REWRITE_ENABLED)
+    use_hyde = _flag(req.hyde, config.HYDE_ENABLED)
+    use_colbert = _flag(req.colbert, config.COLBERT_ENABLED)
+    use_multihop = _flag(req.multihop, config.MULTIHOP_ENABLED)
+
     payload = {
         "session_id": req.session_id,
         "query": req.query,
@@ -258,23 +391,57 @@ def query(req: QueryRequest, user: dict = Depends(get_user)):
         "modality": req.modality,
         "files": req.files or [],
         "route": "query",
+        "provider": req.provider or config.DEFAULT_PROVIDER,
         "history_len": len(_history_for(req.session_id)),
+        "phase3": [use_rewrite, use_hyde, use_colbert, use_multihop],
     }
     key = _cache_key("query", user["id"], payload)
     cached = cache_store.get_json(key)
     if cached is not None:
         return cached
 
-    hits = search.text_query(
-        req.query,
-        top_k=req.top_k,
-        modality=req.modality,
-        session_id=req.session_id,
-        files=req.files,
-        user_id=user["id"],
-    )
-    result = answer_mod.answer_query(req.query, hits, history=_history_for(req.session_id))
-    result["retrieved"] = hits
+    history = _history_for(req.session_id)
+
+    # --- Multi-hop path: fully self-contained (its own retrieval + synthesis).
+    if use_multihop:
+        result = multihop_mod.multihop_answer(
+            req.query, top_k=req.top_k, modality=req.modality,
+            session_id=req.session_id, files=req.files, user_id=user["id"],
+            history=history, provider=req.provider,
+            session_dir=_session_dir(req.session_id),
+        )
+    else:
+        # Optional query enhancement — only changes the SEARCH string; the
+        # retrieval pipeline itself is unchanged and the ANSWER still uses the
+        # user's original query.
+        search_text = req.query
+        if use_rewrite and config.QUERY_REWRITE_ENABLED:
+            search_text = query_enhance.query_rewrite(
+                search_text, history=history, provider=req.provider,
+                user_id=user["id"])
+        if use_hyde and config.HYDE_ENABLED:
+            search_text = query_enhance.hyde_passage(
+                search_text, provider=req.provider, user_id=user["id"])
+
+        hits = search.text_query(
+            search_text,
+            top_k=req.top_k,
+            modality=req.modality,
+            session_id=req.session_id,
+            files=req.files,
+            user_id=user["id"],
+        )
+
+        # Optional late-interaction rerank AFTER the existing pipeline.
+        if use_colbert:
+            hits = late_interaction.rerank(req.query, hits)
+
+        result = answer_mod.answer_query(
+            req.query, hits, history=history,
+            provider=req.provider, user_id=user["id"],
+            session_dir=_session_dir(req.session_id),
+        )
+        result["retrieved"] = hits
 
     cache_store.set_json(key, result)
 
@@ -298,6 +465,7 @@ def extract(req: QueryRequest, user: dict = Depends(get_user)):
         "modality": req.modality,
         "files": req.files or [],
         "route": "extract",
+        "provider": req.provider or config.DEFAULT_PROVIDER,
     }
     key = _cache_key("extract", user["id"], payload)
     cached = cache_store.get_json(key)
@@ -312,7 +480,10 @@ def extract(req: QueryRequest, user: dict = Depends(get_user)):
         files=req.files,
         user_id=user["id"],
     )
-    result = answer_mod.extract_entities(req.query, hits, history=_history_for(req.session_id))
+    result = answer_mod.extract_entities(
+        req.query, hits, history=_history_for(req.session_id),
+        provider=req.provider, user_id=user["id"],
+    )
     result["retrieved"] = hits
 
     cache_store.set_json(key, result)
@@ -333,6 +504,7 @@ def summarize(req: QueryRequest, user: dict = Depends(get_user)):
         "modality": req.modality,
         "files": req.files or [],
         "route": "summarize",
+        "provider": req.provider or config.DEFAULT_PROVIDER,
     }
     key = _cache_key("summarize", user["id"], payload)
     cached = cache_store.get_json(key)
@@ -347,7 +519,10 @@ def summarize(req: QueryRequest, user: dict = Depends(get_user)):
         files=req.files,
         user_id=user["id"],
     )
-    result = answer_mod.summarize_document(req.query, hits, history=_history_for(req.session_id))
+    result = answer_mod.summarize_document(
+        req.query, hits, history=_history_for(req.session_id),
+        provider=req.provider, user_id=user["id"],
+    )
     result["retrieved"] = hits
 
     cache_store.set_json(key, result)
@@ -356,6 +531,7 @@ def summarize(req: QueryRequest, user: dict = Depends(get_user)):
 @app.post("/api/query/image")
 async def query_image(session_id: str = Form(...), file: UploadFile = File(...),
                       top_k: int = Form(config.DEFAULT_TOP_K), files: Optional[str] = Form(None),
+                      provider: Optional[str] = Form(None),
                       user: dict = Depends(get_user)):
     session_store.ensure_exists(session_id, user["id"])
     _require_owner(session_id, user)
@@ -366,6 +542,7 @@ async def query_image(session_id: str = Form(...), file: UploadFile = File(...),
         "files": (files or "").split(",") if files else [],
         "route": "query_image",
         "filename": file.filename,
+        "provider": provider or config.DEFAULT_PROVIDER,
     }
     key = _cache_key("query_image", user["id"], payload)
     cached = cache_store.get_json(key)
@@ -384,7 +561,9 @@ async def query_image(session_id: str = Form(...), file: UploadFile = File(...),
     hits = res["hits"]
     pseudo_q = (f"Describe and summarize the content related to this image "
                 f"(caption: '{res['query_caption']}').")
-    generated = answer_mod.answer_query(pseudo_q, hits, history=_history_for(session_id))
+    generated = answer_mod.answer_query(pseudo_q, hits, history=_history_for(session_id),
+                                        provider=provider, user_id=user["id"],
+                                        session_dir=_session_dir(session_id))
 
     session_store.append_message(session_id, {"role": "user", "text": f"[Image query: {file.filename}]"})
     session_store.append_message(session_id, {
@@ -407,6 +586,7 @@ async def query_image(session_id: str = Form(...), file: UploadFile = File(...),
 @app.post("/api/query/audio")
 async def query_audio(session_id: str = Form(...), file: UploadFile = File(...),
                       top_k: int = Form(config.DEFAULT_TOP_K), files: Optional[str] = Form(None),
+                      provider: Optional[str] = Form(None),
                       user: dict = Depends(get_user)):
     session_store.ensure_exists(session_id, user["id"])
     _require_owner(session_id, user)
@@ -417,6 +597,7 @@ async def query_audio(session_id: str = Form(...), file: UploadFile = File(...),
         "files": (files or "").split(",") if files else [],
         "route": "query_audio",
         "filename": file.filename,
+        "provider": provider or config.DEFAULT_PROVIDER,
     }
     key = _cache_key("query_audio", user["id"], payload)
     cached = cache_store.get_json(key)
@@ -432,7 +613,9 @@ async def query_audio(session_id: str = Form(...), file: UploadFile = File(...),
     file_filter = [f for f in (files or "").split(",") if f] or None
     hits = search.text_query(transcript, top_k=top_k, modality="all",
                              session_id=session_id, files=file_filter, user_id=user["id"])
-    generated = answer_mod.answer_query(transcript, hits, history=_history_for(session_id))
+    generated = answer_mod.answer_query(transcript, hits, history=_history_for(session_id),
+                                        provider=provider, user_id=user["id"],
+                                        session_dir=_session_dir(session_id))
 
     session_store.append_message(session_id, {"role": "user", "text": f"[Audio query: {file.filename}]"})
     session_store.append_message(session_id, {

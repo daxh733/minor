@@ -28,12 +28,12 @@ Nginx (reverse proxy + SSL)
    └── /api/ ──────► FastAPI Backend
                           ├── CLIP model        (~1 GB RAM)
                           ├── BLIP captioning   (~1 GB RAM)
-                          ├── EasyOCR           (~500 MB)
+                          ├── PaddleOCR           (~500 MB)
                           ├── faster-whisper    (~500 MB)
                           ├── sentence-transformers (~500 MB)
                           └── ChromaDB embedded (file-based)
                       Ollama (internal)
-                          └── qwen2.5:7b        (~5 GB RAM)
+                          └── qwen3:8b        (~5 GB RAM)
                       Redis (cache, optional)   (~100 MB)
 
 Total RAM used: ~9–11 GB of your free 24 GB ✅
@@ -187,7 +187,7 @@ scp -i ~/Downloads/rag-server.key -r "C:/Users/Govind/Claude/Projects/Minor Proj
 curl -fsSL https://ollama.com/install.sh | sh
 
 # Pull the model (this downloads ~4.5 GB — takes 5–15 min on Oracle's network)
-ollama pull qwen2.5:7b-instruct
+ollama pull qwen3:8b
 
 # Verify it works
 ollama list
@@ -631,7 +631,7 @@ Your app is now at: **https://rag.yourdomain.com** — accessible from anywhere,
 5.  sudo apt update && sudo apt upgrade -y
 6.  Install Docker:  curl -fsSL https://get.docker.com | sh
 7.  Install Ollama:  curl -fsSL https://ollama.com/install.sh | sh
-8.  ollama pull qwen2.5:7b-instruct
+8.  ollama pull qwen3:8b
 9.  Upload project (git clone or scp)
 10. Update docker-compose.yml (production version above)
 11. Create nginx-prod.conf (above)
@@ -652,13 +652,13 @@ Your app is now at: **https://rag.yourdomain.com** — accessible from anywhere,
 ### ARM Architecture (Oracle A1 is ARM64)
 Your Docker images must support `linux/arm64`. Most modern Python packages do, but:
 - If a `pip install` fails with architecture errors, add `--extra-index-url https://pypi.org/simple` or find ARM wheels
-- EasyOCR, CLIP, faster-whisper, sentence-transformers all support ARM64
+- PaddleOCR, CLIP, faster-whisper, sentence-transformers all support ARM64
 - For ARM: use `pip install torch --index-url https://download.pytorch.org/whl/cpu`
 
 ### LLM Speed on CPU-Only Oracle A1
-- qwen2.5:7b generates at **~1–4 tokens/second** on ARM CPU (no GPU)
+- qwen3:8b generates at **~1–4 tokens/second** on ARM CPU (no GPU)
 - This is usable for RAG (you wait 10–30 seconds for an answer) but not blazing fast
-- For faster answers: use a smaller model — `ollama pull qwen2.5:3b-instruct` (~2 GB, ~3–7 tok/s)
+- For faster answers: use a smaller model — `ollama pull qwen3:4b` (~2 GB, ~3–7 tok/s)
 
 ### Auto-Restart on Reboot
 ```bash

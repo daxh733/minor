@@ -1,37 +1,56 @@
 # -----------------------
-# Python
+# Python / virtual env
 # -----------------------
-backend/venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+*.egg-info/
 .venv/
 venv/
 env/
-
-__pycache__/
-*.py[cod]
-*.log
+backend/.venv/
+backend/.venv-linux/
+backend/venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # -----------------------
-# Backend data (generated)
+# Project runtime data / generated content
 # -----------------------
 backend/data/
 backend/storage/
+backend/.cache/
+backend/sessions/
+backend/cache/
+backend/keys.secret
+backend/storage/**
+backend/data/**
 
 # -----------------------
-# Frontend
+# Frontend / Node
 # -----------------------
 frontend/node_modules/
 frontend/dist/
+frontend/.vite/
+node_modules/
 
 # -----------------------
-# Environment variables
+# Build / packaging artifacts
 # -----------------------
-.env
-.env.*
-backend/.env
-frontend/.env
+build/
+dist/
+*.spec
+*.egg
+*.whl
+*.tar
+*.zip
+release/
 
 # -----------------------
-# AI Models
+# Models / AI caches
 # -----------------------
 models/
 *.pt
@@ -39,9 +58,11 @@ models/
 *.onnx
 *.gguf
 *.engine
+.huggingface/
+.cache/
 
 # -----------------------
-# Uploaded files
+# Uploaded / local databases
 # -----------------------
 uploads/
 data/
@@ -49,20 +70,36 @@ storage/
 chroma/
 vector_db/
 db/
+*.sqlite3
+*.db
 
 # -----------------------
-# Docker
+# Environment files / secrets
 # -----------------------
-*.tar
+.env
+.env.*
+backend/.env
+frontend/.env
+*.secret
+*.key
 
 # -----------------------
-# IDE
+# Docker / local dev helpers
+# -----------------------
+.dockerignore
+
+# -----------------------
+# IDE / OS
 # -----------------------
 .vscode/
 .idea/
-
-# -----------------------
-# OS
-# -----------------------
 .DS_Store
 Thumbs.db
+Thumbs.db:encryptable
+
+# -----------------------
+# Logs / temp files
+# -----------------------
+*.log
+*.tmp
+/tmp/

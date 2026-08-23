@@ -16,7 +16,7 @@ Node, Tesseract, etc. They only need **Docker Desktop**.
 docker compose up -d --build
 
 # 3. Pull the LLM once (needs internet ONCE, then fully offline):
-docker compose exec ollama ollama pull qwen2.5:7b-instruct
+docker compose exec ollama ollama pull qwen3:8b
 ```
 
 Open **http://localhost:8080**.

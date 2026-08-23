@@ -46,7 +46,7 @@ A point-by-point map of what was built for each change and how to use it.
   isn't slow.
 - The LLM is kept **resident in memory** between requests (`keep_alive`).
 - Embeddings are **batched** for GPU throughput.
-- Speed levers in `config.py`: use `WHISPER_MODEL=base`, `LLM_MODEL=qwen2.5:3b`,
+- Speed levers in `config.py`: use `WHISPER_MODEL=base`, `LLM_MODEL=qwen3:4b`,
   or a bigger `EMBED_BATCH_SIZE` if you want more speed.
 
 ## 7. Different languages — yes
@@ -58,7 +58,7 @@ A point-by-point map of what was built for each change and how to use it.
 - **Image OCR:** English by default. For Hindi/other text in images, install the
   language data and set `OCR_LANG=eng+hin` (Docker image already includes Hindi;
   on Windows tick the extra language in the Tesseract installer).
-- **Answers:** the Qwen2.5 LLM is multilingual, so it can answer in the
+- **Answers:** the Qwen3 LLM is multilingual, so it can answer in the
   language you ask in.
 
 ## 8. Deployment / sharing (offline, with frontend)
@@ -85,15 +85,15 @@ A point-by-point map of what was built for each change and how to use it.
 
 # v3 — OCR, precise citations & multi-user login
 
-### OCR is now much better (EasyOCR) + chunked
-- Switched image OCR to **EasyOCR** (deep-learning) with a Tesseract fallback —
+### OCR is now much better (PaddleOCR) + chunked
+- Switched image OCR to **PaddleOCR** (deep-learning) with a Tesseract fallback —
   far more accurate on screenshots/photos, multilingual, GPU-accelerated.
 - Small images are **upscaled** first (big accuracy win on low-res screenshots).
 - Text-heavy images are **split into multiple OCR chunks**, so a big image is
   read fully and each part is retrievable + citable on its own.
 - Opening an image citation now shows **"Text read from image"** (the exact OCR
   chunk it used) alongside the image preview, and labels it "Text block i of n".
-- First run downloads the EasyOCR models (~100 MB) once, then fully offline.
+- First run downloads the PaddleOCR models (~100 MB) once, then fully offline.
 
 ### Precise page numbers (documents) + timecodes (audio)
 - Document citations show a **"Found on page X"** badge when expanded (PDF pages

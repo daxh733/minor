@@ -10,6 +10,7 @@ import type {
   SessionSummary,
   Scope,
   AuthUser,
+  ProviderName,
 } from "./types";
 
 import Login from "./components/Login";
@@ -62,8 +63,23 @@ export default function App() {
   const [flashIndex, setFlashIndex] = useState<number | null>(null);
   const [scope, setScope] = useState<Scope>(DEFAULT_SCOPE);
   const [topK, setTopK] = useState(5);
+  const [provider, setProvider] = useState<ProviderName>("ollama");
   const [busy, setBusy] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("sidebar-collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [modelsCollapsed, setModelsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("models-collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,6 +132,22 @@ export default function App() {
     window.addEventListener("auth-expired", onExpired);
     return () => window.removeEventListener("auth-expired", onExpired);
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("sidebar-collapsed", sidebarCollapsed ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("models-collapsed", modelsCollapsed ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [modelsCollapsed]);
 
   function resetLocal() {
     setCurrentId(null);
@@ -243,11 +275,12 @@ export default function App() {
     });
     setBusy(true);
     try {
-      const res = await api.query(sid, text, topK, scope.modality, scope.files);
+      const res = await api.query(sid, text, topK, scope.modality, scope.files, provider);
       updateMessage(aId, {
         text: res.answer,
         citations: res.citations,
         usedLlm: res.used_llm,
+        faithfulnessWarning: res.faithfulness_warning,
         loading: false,
       });
       setCitations(res.citations);
@@ -264,10 +297,12 @@ export default function App() {
   }
   async function handleImageQuery(file: File) {
     const sid = await ensureSession();
+    const imageUrl = URL.createObjectURL(file);
     addMessage({
       id: uid(),
       role: "user",
       text: `[Image query: ${file.name}]`,
+      imageUrl,
     });
     const aId = addMessage({
       id: uid(),
@@ -277,11 +312,12 @@ export default function App() {
     });
     setBusy(true);
     try {
-      const res = await api.queryImage(sid, file, topK, scope.files);
+      const res = await api.queryImage(sid, file, topK, scope.files, provider);
       updateMessage(aId, {
         text: res.answer,
         citations: res.citations,
         usedLlm: res.used_llm,
+        faithfulnessWarning: res.faithfulness_warning,
         loading: false,
         contextLabel: "Detected in image",
         contextValue: res.query_caption || res.query_ocr || "(none)",
@@ -313,11 +349,12 @@ export default function App() {
     });
     setBusy(true);
     try {
-      const res = await api.queryAudio(sid, file, topK, scope.files);
+      const res = await api.queryAudio(sid, file, topK, scope.files, provider);
       updateMessage(aId, {
         text: res.answer,
         citations: res.citations,
         usedLlm: res.used_llm,
+        faithfulnessWarning: res.faithfulness_warning,
         loading: false,
         contextLabel: "Transcript",
         contextValue: res.transcript || "(no speech)",
@@ -363,6 +400,19 @@ export default function App() {
         onDelete={deleteSession}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        provider={provider}
+        onSelectProvider={setProvider}
+        onError={setError}
+        collapsed={sidebarCollapsed}
+        modelsCollapsed={modelsCollapsed}
+        onToggleCollapse={() => {
+          if (window.innerWidth < 768) {
+            setSidebarOpen((prev) => !prev);
+            return;
+          }
+          setSidebarCollapsed((prev) => !prev);
+        }}
+        onToggleModels={() => setModelsCollapsed((prev) => !prev)}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">

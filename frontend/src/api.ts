@@ -7,7 +7,7 @@ import type {
   HealthResponse, IngestResponse, FilesResponse, DeleteFileResponse,
   QueryResponse, ImageQueryResponse, AudioQueryResponse, TranscribeResponse,
   SourceDetail, ModalityFilter, SessionSummary, SessionDetail,
-  AuthUser, AuthResponse,
+  AuthUser, AuthResponse, ProvidersResponse, ProviderName,
 } from './types'
 
 // ---- token -----------------------------------------------------------------
@@ -102,22 +102,28 @@ export const deleteFile = (sessionId: string, name: string) =>
 
 // ---- querying --------------------------------------------------------------
 export function query(sessionId: string, q: string, topK: number,
-                      modality: ModalityFilter, files: string[]): Promise<QueryResponse> {
+                      modality: ModalityFilter, files: string[],
+                      provider?: ProviderName): Promise<QueryResponse> {
   return request<QueryResponse>('/api/query', json({
     session_id: sessionId, query: q, top_k: topK, modality,
     files: files.length ? files : null,
+    provider: provider ?? null,
   }))
 }
-export function queryImage(sessionId: string, file: File, topK: number, files: string[]): Promise<ImageQueryResponse> {
+export function queryImage(sessionId: string, file: File, topK: number, files: string[],
+                           provider?: ProviderName): Promise<ImageQueryResponse> {
   const form = new FormData()
   form.append('session_id', sessionId); form.append('file', file); form.append('top_k', String(topK))
   if (files.length) form.append('files', files.join(','))
+  if (provider) form.append('provider', provider)
   return request<ImageQueryResponse>('/api/query/image', { method: 'POST', body: form })
 }
-export function queryAudio(sessionId: string, file: File, topK: number, files: string[]): Promise<AudioQueryResponse> {
+export function queryAudio(sessionId: string, file: File, topK: number, files: string[],
+                           provider?: ProviderName): Promise<AudioQueryResponse> {
   const form = new FormData()
   form.append('session_id', sessionId); form.append('file', file); form.append('top_k', String(topK))
   if (files.length) form.append('files', files.join(','))
+  if (provider) form.append('provider', provider)
   return request<AudioQueryResponse>('/api/query/audio', { method: 'POST', body: form })
 }
 export function transcribe(sessionId: string, blob: Blob): Promise<TranscribeResponse> {
@@ -129,6 +135,22 @@ export function transcribe(sessionId: string, blob: Blob): Promise<TranscribeRes
 // ---- sources ---------------------------------------------------------------
 export const getSource = (id: string) =>
   request<SourceDetail>(`/api/source/${encodeURIComponent(id)}`)
+
+// ---- providers -------------------------------------------------------------
+export const getProviders = () =>
+  request<ProvidersResponse>('/api/providers')
+
+export const setProviderKey = (provider: ProviderName, apiKey: string) =>
+  request<{ status: string; provider: string; has_key: boolean }>(
+    '/api/providers/key', json({ provider, api_key: apiKey }))
+
+export const deleteProviderKey = (provider: ProviderName) =>
+  request<{ status: string; provider: string; has_key: boolean }>(
+    `/api/providers/key/${encodeURIComponent(provider)}`, { method: 'DELETE' })
+
+export const validateProviderKey = (provider: ProviderName, apiKey: string) =>
+  request<{ provider: string; valid: boolean }>(
+    '/api/providers/validate', json({ provider, api_key: apiKey }))
 
 // ---- media ---------------------------------------------------------------
 export async function getMediaUrl(url: string): Promise<string> {

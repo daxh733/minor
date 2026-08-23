@@ -3,7 +3,7 @@
 # Then open http://localhost:8080  (or http://<this-machine-IP>:8080 on LAN)
 #
 # First run: pull the model once inside the ollama container:
-#   docker compose exec ollama ollama pull qwen2.5:7b-instruct
+#   docker compose exec ollama ollama pull qwen3:8b
 services:
   ollama:
     image: ollama/ollama:latest
@@ -24,7 +24,7 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       - OLLAMA_HOST=http://ollama:11434
-      - LLM_MODEL=qwen2.5:7b-instruct
+      - LLM_MODEL=qwen3:8b
     volumes:
       - backend_storage:/app/storage      # vector index persists
       - backend_data:/app/data            # uploaded files persist

@@ -6,7 +6,7 @@ follow-up questions are fast. Accepts an optional short conversation history
 so the model "remembers" earlier turns in the same chat.
 
 Start Ollama and pull the model once (see SETUP_GUIDE.md):
-    ollama pull qwen2.5:7b-instruct
+    ollama pull qwen3:8b
 """
 
 from __future__ import annotations

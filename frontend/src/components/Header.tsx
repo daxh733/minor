@@ -36,11 +36,11 @@ export default function Header({
     <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:px-5">
       <div className="flex min-w-0 items-center gap-2">
         <button
-          onClick={onRequestLogout}
-          className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/10"
-          title="Log out"
+          onClick={onOpenSidebar}
+          className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden"
+          title="Open chats"
         >
-          <LogOut className="h-4 w-4" />
+          <Menu className="h-4 w-4" />
         </button>
         <div className="min-w-0">
           <h1 className="truncate text-base font-semibold leading-tight text-slate-900 dark:text-slate-100">

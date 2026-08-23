@@ -51,9 +51,21 @@ def embed_text(texts: List[str]) -> np.ndarray:
 def embed_clip_text(texts: List[str]) -> np.ndarray:
     if not texts:
         return np.zeros((0, config.CLIP_EMBED_DIM), dtype=np.float32)
+
+    # CLIP supports only ~77 tokens, so trim long inputs.
+    clipped = [
+        " ".join(str(text).split()[:60])
+        for text in texts
+    ]
+
     vecs = _get_clip_model().encode(
-        texts, normalize_embeddings=True, convert_to_numpy=True,
-        batch_size=config.EMBED_BATCH_SIZE, show_progress_bar=False)
+        clipped,
+        normalize_embeddings=True,
+        convert_to_numpy=True,
+        batch_size=config.EMBED_BATCH_SIZE,
+        show_progress_bar=False,
+    )
+
     return vecs.astype(np.float32)
 
 

@@ -26,6 +26,8 @@ from sentence_transformers import CrossEncoder
 from typing import Any, Dict, List, Optional
 
 from PIL import Image
+import logging
+logger = logging.getLogger(__name__)
 
 import config
 from retrieval import embeddings, vector_store
@@ -39,7 +41,9 @@ def _normalize(hit: Dict[str, Any], channel: str) -> Dict[str, Any]:
         snippet = snippet[:300].rstrip() + "…"
     file = m.get("file", "unknown")
     sid = m.get("session_id")
-    media_url = f"/api/media/{sid}/{file}" if sid else f"/api/media/{file}"
+    # Use media_file (saved extracted image) when available, else the source file.
+    serve_name = m.get("media_file") or file
+    media_url = f"/api/media/{sid}/{serve_name}" if sid else f"/api/media/{serve_name}"
     return {
         "id": hit["id"],
         "modality": m.get("modality", "document"),
@@ -54,6 +58,7 @@ def _normalize(hit: Dict[str, Any], channel: str) -> Dict[str, Any]:
         "end": m.get("end"),
         "timestamp": m.get("timestamp"),
         "media_url": media_url,
+        "media_file": m.get("media_file"),
         "score": hit.get("score", 0.0),
         "channel": channel,
     }
@@ -64,10 +69,12 @@ def _citation_key(h: Dict[str, Any]) -> str:
         return f"{h['file']}|{h.get('timestamp') or h.get('start')}"
     if h["modality"] == "document":
         return f"{h['file']}|p{h.get('page')}"
-    # image: OCR chunks stay separate; caption + visual collapse to one.
+    # image: OCR chunks stay separate; caption + visual collapse to one per image.
     if h.get("source_type") == "ocr":
         return f"{h['file']}|ocr|{h.get('chunk')}"
-    return f"{h['file']}|img"
+    # Use media_file to distinguish embedded images from the same document.
+    discriminator = h.get("media_file") or "standalone"
+    return f"{h['file']}|img|{discriminator}"
 
 
 def _merge_and_rank(text_hits, clip_hits, top_k) -> List[Dict[str, Any]]:
@@ -147,19 +154,40 @@ def _rrf_merge(rank_lists: List[List[Dict[str, Any]]], k: int) -> List[Dict[str,
 def _rerank(query: str, hits: List[Dict[str, Any]], top_n: int) -> List[Dict[str, Any]]:
     if not hits:
         return []
+
     if not config.RERANK_ENABLED:
         return hits[:top_n]
 
     try:
         model = _get_reranker()
-        pairs = [[query, h.get("document", "") or h.get("snippet", "")] for h in hits]
-        scores = model.predict(pairs, batch_size=config.RERANK_BATCH_SIZE)
+
+        pairs = [
+            [query, h.get("document", "") or h.get("snippet", "")]
+            for h in hits
+        ]
+
+        scores = model.predict(
+            pairs,
+            batch_size=config.RERANK_BATCH_SIZE
+        )
+
         reranked = []
+
         for i, h in enumerate(hits):
-            reranked.append({**h, "rerank_score": float(scores[i])})
-        reranked.sort(key=lambda x: x["rerank_score"], reverse=True)
+            reranked.append({
+                **h,
+                "rerank_score": float(scores[i])
+            })
+
+        reranked.sort(
+            key=lambda x: x["rerank_score"],
+            reverse=True
+        )
+
         return reranked[:top_n]
-    except Exception:
+
+    except Exception as e:
+        logger.exception("Reranker failed: %s", e)
         return hits[:top_n]
 # ------------------------------------------------------------------ text query
 def text_query(
@@ -182,14 +210,24 @@ def text_query(
     # 2) BM25 keyword search over scoped text corpus
     bm25_hits = _bm25_search(query, where=where, top_n=max(top_k, config.BM25_CANDIDATES))
 
-    # 3) Optional CLIP text-to-image dense branch
+# 3) Optional CLIP text-to-image dense branch
     clip_hits: List[Dict[str, Any]] = []
+
     if modality in ("all", "image"):
-        img_where = vector_store.build_where(session_id=session_id, files=files, user_id=user_id)
+
+        img_where = vector_store.build_where(
+            session_id=session_id,
+            files=files,
+            user_id=user_id,
+    )
+
         clip_vec = embeddings.embed_clip_text([query])[0].tolist()
+
         clip_hits = vector_store.query_images(
-            clip_vec, top_k=max(top_k, config.DENSE_CANDIDATES), where=img_where
-        )
+            clip_vec,
+            top_k=max(top_k, config.DENSE_CANDIDATES),
+            where=img_where,
+    )
 
     # 4) Merge using RRF
     merged = _rrf_merge([dense_text_hits, bm25_hits, clip_hits], k=config.FUSION_RRF_K)

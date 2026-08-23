@@ -16,13 +16,13 @@ Everything runs **fully offline** after the one-time model downloads.
 |-------|--------------|--------------------|
 | **Python 3.10+** | Runs the backend | python.org installer |
 | **Node.js 18+** | Runs the React frontend | nodejs.org installer |
-| **Ollama** | Serves the local LLM (Qwen2.5) | ollama.com installer |
+| **Ollama** | Serves the local LLM (Qwen3) | ollama.com installer |
 | **Tesseract OCR** | Reads text inside images | UB-Mannheim installer |
 | **PyTorch (CUDA)** | GPU math for embeddings/Whisper/BLIP | pip |
 | **Python libs** | Chroma, sentence-transformers, faster-whisper, etc. | pip |
 | **Frontend libs** | React, Vite, Tailwind | npm |
 
-The AI models (BGE text embedder, CLIP, BLIP caption, Whisper, Qwen2.5) are
+The AI models (BGE text embedder, CLIP, BLIP caption, Whisper, Qwen3) are
 downloaded automatically on first use and cached on disk. **You need internet
 only for this first download** — after that, unplug and it still works.
 
@@ -51,16 +51,16 @@ only for this first download** — after that, unplug and it still works.
 2. Ollama runs as a background service on `http://localhost:11434`.
 3. Pull the model (one-time, ~4.7 GB download):
    ```powershell
-   ollama pull qwen2.5:7b-instruct
+   ollama pull qwen3:8b
    ```
    > 💡 If generation feels slow on your GPU, use a smaller model instead:
    > ```powershell
-   > ollama pull qwen2.5:3b
+   > ollama pull qwen3:4b
    > ```
-   > then set `LLM_MODEL=qwen2.5:3b` (see section 5).
+   > then set `LLM_MODEL=qwen3:4b` (see section 5).
 4. Test it works:
    ```powershell
-   ollama run qwen2.5:7b-instruct "say hello in one word"
+   ollama run qwen3:8b "say hello in one word"
    ```
 
 ### 1.4 Tesseract OCR (text inside images)
@@ -162,7 +162,7 @@ Everything is in `backend/config.py`. The most useful overrides can also be set
 as environment variables before launching uvicorn:
 
 ```powershell
-$env:LLM_MODEL = "qwen2.5:7b"        # smaller/faster LLM
+$env:LLM_MODEL = "qwen3:8b"        # smaller/faster LLM
 $env:WHISPER_MODEL = "base"          # faster transcription (tiny/base/small/medium)
 $env:TESSERACT_CMD = "D:\Tesseract\tesseract.exe"   # custom Tesseract path
 uvicorn main:app --reload --port 8000
@@ -216,12 +216,12 @@ You can also open <http://localhost:8000/docs> and try `/api/ingest`,
 | Symptom | Fix |
 |--------|-----|
 | `Cannot reach the backend` in the UI | Make sure `uvicorn` is running on port 8000. |
-| Answer says *"LLM unavailable"* | Ollama isn't running or model not pulled. Run `ollama list`, then `ollama pull qwen2.5:7b-instruct`. |
+| Answer says *"LLM unavailable"* | Ollama isn't running or model not pulled. Run `ollama list`, then `ollama pull qwen3:8b`. |
 | OCR returns nothing / Tesseract error | Tesseract not installed or wrong path. Check section 1.4 / set `TESSERACT_CMD`. |
 | `CUDA: False` | Update NVIDIA drivers, or just accept CPU mode (slower but works). |
 | Whisper audio decode error | Install FFmpeg (section 1.5). |
 | First query is very slow | Normal — models load into memory once. Later queries are fast. |
-| Out of GPU memory | Use `qwen2.5:3b` and `WHISPER_MODEL=base`. |
+| Out of GPU memory | Use `qwen3:4b` and `WHISPER_MODEL=base`. |
 | Want to start fresh | `POST /api/reset` (or delete `backend/storage/`). |
 
 ---
@@ -255,7 +255,7 @@ You can also open <http://localhost:8000/docs> and try `/api/ingest`,
                                                                         │
  User query (text / image / audio / voice)                             │
         │                                                              ▼
-        └─► search.py  ── retrieve top-K ──►  answer.py ── Ollama (Qwen2.5) ─►
+        └─► search.py  ── retrieve top-K ──►  answer.py ── Ollama (Qwen3) ─►
                      (text + CLIP channels)      (grounded prompt)     answer
                                                                      + [1][2] citations
                                                                         │

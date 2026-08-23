@@ -37,10 +37,11 @@ def _modality_for(path: str) -> str:
     raise ValueError(f"Unsupported file type: {ext}")
 
 
-def _records_for(path: str, modality: str) -> List[Dict[str, Any]]:
+def _records_for(path: str, modality: str,
+                 image_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     if modality == "document":
         from ingestion.pdf_docx_parser import parse_document
-        return parse_document(path)
+        return parse_document(path, image_dir=image_dir)
     if modality == "image":
         from ingestion.image_pipeline import parse_image
         return parse_image(path)
@@ -59,7 +60,10 @@ def ingest_file(path: str, session_id: Optional[str] = None,
     # Upsert within this session.
     vector_store.delete_file(file, session_id=session_id)
 
-    records = _records_for(path, modality)
+    # Embedded images are saved next to the source file — that is exactly the
+    # directory /api/media/{session}/{name} serves from, so they render inline.
+    image_dir = Path(path).parent
+    records = _records_for(path, modality, image_dir=image_dir)
     for r in records:                       # tag every chunk with owner + session
         if session_id:
             r["metadata"]["session_id"] = session_id

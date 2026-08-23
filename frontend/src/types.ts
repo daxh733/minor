@@ -18,6 +18,7 @@ export interface Citation {
   snippet: string
   media_url: string
   score: number
+  confidence: number
 }
 
 export interface Hit {
@@ -73,6 +74,7 @@ export interface QueryResponse {
   citations: Citation[]
   retrieved: Hit[]
   used_llm: boolean
+  faithfulness_warning?: boolean
 }
 
 export interface ImageQueryResponse extends QueryResponse {
@@ -149,13 +151,36 @@ export interface ChatMessage {
   text: string
   citations?: Citation[]
   usedLlm?: boolean
+  faithfulnessWarning?: boolean
   contextLabel?: string
   contextValue?: string
   loading?: boolean
+  /** Object URL of a user-uploaded image (image query) shown in the bubble. */
+  imageUrl?: string
 }
 
 /** Query scope chosen in the composer: modality + specific files ([] = all). */
 export interface Scope {
   modality: ModalityFilter
   files: string[]
+}
+
+// ---- Providers ------------------------------------------------------------
+
+export type ProviderName = 'ollama' | 'gemini' | 'openai' | 'claude' | 'groq'
+
+export interface ProviderStatus {
+  name: ProviderName
+  label: string
+  local: boolean
+  model: string
+  has_key: boolean
+  available: boolean
+  supports_images: boolean
+  supports_streaming: boolean
+}
+
+export interface ProvidersResponse {
+  providers: ProviderStatus[]
+  default: ProviderName
 }

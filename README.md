@@ -9,7 +9,7 @@ no API keys.
 
 ## Stack
 
-- **LLM (offline):** Ollama + Qwen2.5-7B-Instruct
+- **LLM (offline):** Ollama + Qwen3-8B
 - **Text embeddings:** BGE-small (sentence-transformers)
 - **Cross-modal embeddings:** CLIP ViT-B/32 (images ↔ text)
 - **Image:** Tesseract OCR + BLIP captioning
@@ -26,7 +26,7 @@ Short version:
 
 ```powershell
 # 1. Local LLM
-ollama pull qwen2.5:7b-instruct
+ollama pull qwen3:8b
 
 # 2. Backend
 cd backend

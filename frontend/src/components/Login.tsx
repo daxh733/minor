@@ -260,7 +260,7 @@ export default function Login({ onAuthed }: { onAuthed: (user: AuthUser) => void
                 icon={ImageIcon}
                 color="bg-gradient-to-br from-violet-500 to-purple-600"
                 title="Images & Screenshots"
-                desc="EasyOCR + CLIP visual search"
+                desc="Enterprise OCR + CLIP visual retrieval"
               />
               <FeatureCard
                 icon={Mic}
@@ -272,7 +272,7 @@ export default function Login({ onAuthed }: { onAuthed: (user: AuthUser) => void
                 icon={Brain}
                 color="bg-gradient-to-br from-orange-500 to-rose-500"
                 title="Local LLM (Ollama)"
-                desc="Qwen2.5 · 100% offline · no API keys"
+                desc="Qwen3 · 100% offline · no API keys"
               />
             </div>
           </div>

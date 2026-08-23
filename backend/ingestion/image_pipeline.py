@@ -7,7 +7,7 @@ Per image we produce:
   3. BLIP caption       -> TEXT collection    (semantic "what is this about")
 
 OCR engine (config.OCR_ENGINE):
-  * "easyocr"   : deep-learning OCR, far more accurate on screenshots/photos,
+  * "paddleocr" : PP-OCRv5   : deep-learning OCR, far more accurate on screenshots/photos,
                   multilingual, GPU-accelerated. Falls back to Tesseract if it
                   can't load.
   * "tesseract" : classic engine with heavy image preprocessing.
@@ -20,7 +20,7 @@ open its citation.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 from PIL import Image, ImageOps, ImageFilter
@@ -31,7 +31,7 @@ from ingestion.chunker import chunk_text
 # Lazy singletons
 _blip_processor = None
 _blip_model = None
-_easyocr_reader = None
+_paddleocr_reader = None
 
 
 # ------------------------------------------------------------------ captioning
@@ -62,61 +62,143 @@ def _upscale(image: Image.Image) -> Image.Image:
     return image
 
 
-def _load_easyocr():
-    global _easyocr_reader
-    if _easyocr_reader is None:
-        import easyocr
-        print(f"[image] loading EasyOCR {config.EASYOCR_LANGS} gpu={config.DEVICE == 'cuda'} ...")
-        _easyocr_reader = easyocr.Reader(config.EASYOCR_LANGS, gpu=(config.DEVICE == "cuda"))
-    return _easyocr_reader
+def _load_paddleocr():
+    global _paddleocr_reader
+
+    if _paddleocr_reader is None:
+        from paddleocr import PaddleOCR
+
+        _paddleocr_reader = PaddleOCR(
+            lang=config.PADDLEOCR_LANG,
+            device="cpu",
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_textline_orientation=False,
+        )
+
+    return _paddleocr_reader
 
 
-def _ocr_easyocr(image: Image.Image) -> str:
-    reader = _load_easyocr()
+def _ocr_paddleocr(image: Image.Image) -> str:
+    ocr = _load_paddleocr()
+
     img = _upscale(image.convert("RGB"))
-    # paragraph=True groups words into readable blocks; detail=0 -> just text.
-    lines = reader.readtext(np.array(img), detail=0, paragraph=True)
-    return "\n".join(lines).strip()
+
+    result = ocr.predict(np.array(img))
+
+    texts = []
+
+    for page in result:
+        if isinstance(page, dict) and "rec_texts" in page:
+            texts.extend(
+                str(text).strip()
+                for text in page["rec_texts"]
+                if str(text).strip()
+            )
+
+    return "\n".join(texts).strip()
 
 
 def _ocr_tesseract(image: Image.Image) -> str:
     import pytesseract
+
+    # Always use the configured executable path.
     pytesseract.pytesseract.tesseract_cmd = config.TESSERACT_CMD
+
     img = _upscale(image.convert("L"))
-    img = ImageOps.autocontrast(img).filter(ImageFilter.SHARPEN)
-    text = pytesseract.image_to_string(img, lang=config.OCR_LANG, config=config.OCR_CONFIG)
+    img = ImageOps.autocontrast(img)
+    img = img.filter(ImageFilter.SHARPEN)
+
+    text = pytesseract.image_to_string(
+        img,
+        lang=config.OCR_LANG,
+        config=config.OCR_CONFIG,
+    )
+
     return " ".join(text.split()).strip()
 
 
 def ocr_image(image: Image.Image) -> str:
-    """Extract text using the configured engine, with a safe fallback."""
-    engine = config.OCR_ENGINE.lower()
-    if engine == "easyocr":
+    """
+    Extract text using the configured OCR engine.
+
+    PaddleOCR is the primary engine.
+    Tesseract is the silent fallback.
+
+    OCR failures never propagate to the ingestion pipeline.
+    """
+
+    engine = str(getattr(config, "OCR_ENGINE", "paddleocr")).lower().strip()
+
+    # --------------------------------------------------------------
+    # PRIMARY: PaddleOCR
+    # --------------------------------------------------------------
+    if engine == "paddleocr":
         try:
-            return _ocr_easyocr(image)
-        except Exception as exc:
-            print(f"[image] EasyOCR failed ({exc}); falling back to Tesseract.")
+            text = _ocr_paddleocr(image)
+
+            if text:
+                return text
+
+        except Exception:
+            # Silent fallback to Tesseract.
+            pass
+
+    # --------------------------------------------------------------
+    # FALLBACK: Tesseract
+    # --------------------------------------------------------------
     try:
-        return _ocr_tesseract(image)
-    except Exception as exc:
-        print(f"[image] OCR failed ({exc}). See SETUP_GUIDE.md")
-        return ""
+        text = _ocr_tesseract(image)
+
+        if text:
+            return text
+
+    except Exception:
+        # OCR failure should never break document ingestion.
+        pass
+
+    return ""
 
 
 # ------------------------------------------------------------------ ingest
-def parse_image(path: str) -> List[Dict[str, Any]]:
-    file = Path(path).name
-    image = Image.open(path).convert("RGB")
+def build_image_records(
+    image: "Image.Image",
+    file: str,
+    media_file: Optional[str] = None,
+    page: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Turn a single PIL image into the standard 3-part record set:
+      1) CLIP visual vector -> IMAGE collection
+      2) OCR text -> TEXT collection
+      3) BLIP caption -> TEXT collection
+    """
 
-    caption = caption_image(image)
-    ocr_text = ocr_image(image)
+    try:
+        caption = caption_image(image)
+    except Exception:
+        caption = ""
+
+    try:
+        ocr_text = ocr_image(image)
+    except Exception:
+        ocr_text = ""
+
     records: List[Dict[str, Any]] = []
+
+    def _meta(extra: Dict[str, Any]) -> Dict[str, Any]:
+        m: Dict[str, Any] = {"file": file, "modality": "image"}
+        if media_file:
+            m["media_file"] = media_file
+        if page is not None:
+            m["page"] = page
+        m.update(extra)
+        return m
 
     # 1) CLIP visual vector (documents=caption preview)
     records.append({
         "target": "image", "text": caption, "image": image,
-        "metadata": {"file": file, "modality": "image", "source_type": "image",
-                     "caption": caption},
+        "metadata": _meta({"source_type": "image", "caption": caption}),
     })
 
     # 2) OCR text -> CHUNKS (each independently citable)
@@ -126,13 +208,19 @@ def parse_image(path: str) -> List[Dict[str, Any]]:
             continue
         records.append({
             "target": "text", "text": ch,
-            "metadata": {"file": file, "modality": "image", "source_type": "ocr",
-                         "chunk": i, "chunk_total": len(ocr_chunks)},
+            "metadata": _meta({"source_type": "ocr", "chunk": i,
+                               "chunk_total": len(ocr_chunks)}),
         })
 
     # 3) Caption as searchable text
     records.append({
         "target": "text", "text": caption,
-        "metadata": {"file": file, "modality": "image", "source_type": "caption"},
+        "metadata": _meta({"source_type": "caption"}),
     })
     return records
+
+
+def parse_image(path: str) -> List[Dict[str, Any]]:
+    file = Path(path).name
+    image = Image.open(path).convert("RGB")
+    return build_image_records(image, file)
